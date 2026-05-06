@@ -1,0 +1,540 @@
+PHOTO MATH
+Product Requirements Document
+Version
+1.0 — Initial Release
+Date
+April 2026
+Platform
+Android-first (React Native CLI)
+Status
+Draft — For Review
+1. Product Overview
+1.1 Objective
+Photo Math is a cross-platform mobile application built with React Native (Android-first) that allows students to photograph math problems and receive step-by-step solutions. The app prioritizes learning outcomes over answer delivery — the design philosophy ensures students engage with the solution process rather than bypassing it.
+1.2 Problem Statement
+Students frequently encounter math problems they cannot solve independently, especially during self-study or exam preparation. Existing tools (Photomath, Wolfram Alpha) deliver answers too quickly and discourage deeper understanding. There is a gap in the market for a mobile-first tool that enforces a pedagogical model — showing the path, not just the destination.
+1.3 Success Definition
+The product is considered successful when:
+Over 60% of sessions include at least one interaction with the step-by-step learning mode (not just the final answer)
+Average session length exceeds 3 minutes (indicating engagement beyond a single scan)
+OCR accuracy on printed text meets or exceeds 90% in standard lighting conditions
+End-to-end response time (image capture to result display) is under 2 seconds on WiFi
+1.4 Failure Indicators
+Users consistently skip step-by-step mode and only view the final answer
+OCR error rate causes more than 20% of scan attempts to require manual correction
+Backend response time exceeds 4 seconds — leading to user abandonment
+2. Target Users & User Personas
+Persona
+Description
+Primary Need
+School Student
+Class 8–12, uses app during homework and exam prep
+Step-by-step guidance they can follow independently
+College Student
+Engineering / Science undergraduate, uses app for quick verification
+Fast scan + confirmation that their method is correct
+Exam Aspirant
+JEE / NEET / competitive exam student, high volume usage
+Speed + accuracy; learning alternate solution approaches
+Self-Learner
+Adult learner revisiting math, no classroom support
+Patient, non-judgmental explanations in plain language
+3. Tech Stack
+3.1 Frontend (Mobile App)
+Component
+Technology
+Rationale
+App Framework
+React Native CLI (not Expo)
+Full native module control; Expo restricts camera APIs
+Build & Emulation
+Android Studio / Gradle
+Official Android toolchain; required for ML Kit
+Camera
+react-native-vision-camera v3
+Best performance; supports frame processors for real-time preview
+State Management
+Zustand or React Context
+Lightweight; avoids Redux boilerplate for MVP scope
+Local Storage
+MMKV via react-native-mmkv
+Fastest key-value store for React Native; better than AsyncStorage
+Navigation
+React Navigation v6
+De-facto standard; native stack navigator
+Min Android Version
+API 21 (Android 5.0)
+ML Kit Text Recognition v2 minimum requirement
+3.2 Backend
+Component
+Technology
+Rationale
+Language / Runtime
+Python 3.11+
+Broad ML library support; SymPy compatibility
+API Framework
+FastAPI 0.110+
+Async support; auto-generated OpenAPI docs; Pydantic validation
+Math Engine
+SymPy 1.12+
+Symbolic algebra; supports step-by-step manipulation
+Image Processing
+OpenCV 4.x
+Preprocessing: grayscale, contrast, deskew before OCR
+WSGI/ASGI Server
+Uvicorn
+Production-grade ASGI server for FastAPI
+CORS
+FastAPI CORSMiddleware
+Required for React Native to reach FastAPI
+3.3 OCR
+Option
+Library
+When to Use
+Primary (on-device)
+Google ML Kit Text Recognition v2
+Default; fast, offline, printed text
+Fallback (server-side)
+Tesseract OCR via pytesseract
+When ML Kit confidence < 0.75 threshold
+Preprocessing
+OpenCV (backend)
+Always applied: grayscale → denoise → threshold → deskew
+4. System Architecture
+4.1 End-to-End Flow
+The following sequence describes the happy path from image capture to displayed solution:
+User opens Scanner Screen and points camera at a printed math problem
+App applies real-time bounding box preview using Vision Camera frame processor
+User taps Capture — image is saved to device temp storage
+ML Kit Text Recognition runs on-device; returns detected text + confidence scores
+If confidence >= 0.75: text is sent directly to backend. If confidence < 0.75: image is sent to backend for Tesseract fallback OCR
+Backend preprocesses image with OpenCV (if fallback path), then receives OCR text
+Parser module cleans OCR text, normalises notation, and produces a SymPy-compatible expression string
+SymPy solver generates solution + ordered list of intermediate algebraic steps
+Backend returns JSON response: detected equation, steps array, final answer, solve type
+App renders Result Screen: user sees detected equation (editable), then enters Learning Mode or views full solution
+4.2 API Contract
+POST /solve
+The primary endpoint. Accepts either a raw OCR text string or a base64-encoded image (for fallback processing).
+Request Body (application/json)
+Field
+Type
+Required
+Description
+ocr_text
+string
+No*
+Cleaned text from on-device OCR
+image_b64
+string
+No*
+Base64-encoded JPEG/PNG — triggers server-side OCR
+confidence
+float
+No
+ML Kit confidence score (0.0–1.0); used for fallback routing
+*Either ocr_text or image_b64 must be present.
+Success Response (200 OK)
+{  "equation": "2x + 5 = 15",  "solve_type": "linear",  "steps": [    "Subtract 5 from both sides: 2x = 10",    "Divide both sides by 2: x = 5"  ],  "answer": "x = 5",  "confidence": 0.96}
+Error Responses
+Code
+Error
+Meaning + Recommended Client Action
+400
+invalid_input
+Neither ocr_text nor image_b64 present — show user 'Rescan' prompt
+422
+parse_failed
+OCR text could not be parsed as a valid expression — show editable text field
+422
+unsolvable
+SymPy could not solve expression — show 'Unsupported format' message + rescan
+413
+image_too_large
+Image exceeds 5MB limit — compress before resending
+500
+server_error
+Internal failure — show generic error with retry option; log to Sentry
+GET /health
+Health check endpoint for monitoring. Returns 200 OK with status: ok. Should be polled every 30 seconds by uptime monitoring.
+5. Feature Specifications
+5.1 Camera-Based Problem Scanner
+Behaviour
+Opens device camera using react-native-vision-camera v3
+Applies real-time bounding box overlay using a frame processor — box turns green when a clear region of text is detected
+Single tap on Capture button triggers still image capture
+Image is automatically cropped to the detected equation bounding box before OCR
+Gallery upload option on the same screen (react-native-image-picker)
+Requirements
+Capture-to-OCR initiation latency: < 500ms
+Camera preview frame rate: minimum 24fps
+Portrait orientation only for MVP
+Request camera permission on first launch using react-native PermissionsAndroid API (Android 13+ uses granular media permissions — handle accordingly)
+States to Design
+State
+UI Behaviour
+Idle
+Camera active, no bounding box
+Detecting
+Blue animated bounding box appears over detected text region
+Ready to Capture
+Bounding box turns green, Capture button pulses
+Processing
+Spinner overlay — 'Reading equation...'
+Permission Denied
+Inline prompt: 'Camera access needed' with Settings shortcut
+Error
+'Could not read image — try better lighting or upload from gallery' with retry
+5.2 OCR Processing Pipeline
+On-Device Path (Primary)
+ML Kit Text Recognition v2 processes the captured image on-device
+Returns detected text blocks with bounding boxes and per-block confidence scores
+If overall confidence >= 0.75: OCR text is sent directly to /solve
+If overall confidence < 0.75: original image is sent to backend for Tesseract fallback
+Server-Side Fallback Path
+Backend receives base64 image
+OpenCV preprocessing chain: convert to grayscale → apply bilateral filter (denoise) → adaptive threshold → detect and correct skew angle → crop to content bounds
+Tesseract OCR with custom config: --psm 6 (uniform block of text), --oem 1 (LSTM engine)
+OCR Edge Cases & Handling
+Edge Case
+Handling Strategy
+Blurry / out-of-focus image
+Laplacian variance check — if variance < threshold, reject before OCR and prompt user to retake
+Poor lighting / glare
+CLAHE contrast enhancement applied in preprocessing; prompt user if still low confidence
+Skewed image (tilted book)
+Hough transform-based deskew in OpenCV preprocessing
+Vertical fractions (a/b format)
+Bounding box layout analysis: if two text blocks are vertically adjacent with a horizontal line between them, interpret as fraction
+Superscripts (x², x³)
+Parser normalises x2 → x**2, x^2 → x**2 before SymPy
+OCR symbol confusion (0 vs O, 1 vs l)
+Context-aware substitution in parser: if surrounded by digits, substitute accordingly
+Handwritten text
+Out of MVP scope — detect and surface 'Printed text only' message
+User Correction Flow (Critical)
+If the OCR-detected text does not match the actual equation, the user must be able to correct it without rescanning:
+Result Screen displays detected equation in an editable text field (not read-only)
+User taps to edit — numeric keyboard with math symbols (+-×÷=xyz) appears
+On submit, corrected text is sent to /solve as a fresh request
+History saves the corrected text, not the original OCR output
+5.3 Expression Parser
+Responsibilities
+Receive raw OCR text (possibly garbled) and produce a valid SymPy expression string
+Identify equation type to select the correct SymPy solver
+Supported Equation Types (MVP)
+Type
+Example
+SymPy Approach
+Linear (1 variable)
+2x + 5 = 15
+sympy.solve(eq, x)
+Quadratic
+x² - 5x + 6 = 0
+sympy.solve(eq, x) — returns list
+Simultaneous (2 vars)
+x + y = 10; x - y = 2
+sympy.solve([eq1, eq2], [x, y])
+Ratio / Proportion
+a/b = 3/4
+Cross-multiply → linear
+Percentage
+20% of x = 50
+Normalise to decimal → linear
+Arithmetic expression
+(3 + 4) × 2 - 1
+sympy.sympify(expr).evalf()
+Normalisation Rules
+× → * (multiplication symbol)
+÷ → / (division symbol)
+x2, x^2 → x**2 (exponentiation)
+Remove stray punctuation: commas, full stops not adjacent to digits
+Detect implicit multiplication: 2x → 2*x
+Strip whitespace and normalise Unicode spaces
+5.4 Math Solving Engine
+SymPy Step Generation
+SymPy's solve() function returns only the final answer. Step generation must be manually implemented as a sequence of algebraic transformations. The step generator is a separate module (step_generator.py) that accepts a parsed equation and equation type, then produces an ordered list of human-readable transformation strings.
+Step Generation Strategy by Type
+Equation Type
+Step Sequence
+Linear
+1) Move constants to RHS (subtract/add) → 2) Isolate variable (divide/multiply) → 3) State answer
+Quadratic
+1) Move all terms to one side → 2) Attempt factorisation → 3) If unfactorisable, apply quadratic formula → 4) State both roots
+Simultaneous
+1) State both equations → 2) Choose elimination or substitution → 3) Solve for one variable → 4) Back-substitute
+SymPy Limitation — Performance Note
+SymPy can be slow (500ms–2s) on complex symbolic expressions in a cold Python process. Mitigate with:
+  •  Warm-up: Pre-import SymPy at server startup (not on first request)
+  •  Timeout: Set a 5-second execution timeout per solve request using asyncio.wait_for()
+  •  Scope: MVP is restricted to equations SymPy handles reliably fast (linear, quadratic, simple simultaneous)
+5.5 UI Screen Specifications
+Screen 1 — Home Screen
+Large Camera Scan button (primary CTA, centred)
+Upload from Gallery secondary button below
+History icon in top-right navigation bar (leads to History Screen)
+Empty state: motivational tagline — 'Point your camera at any math problem'
+States: Default, Loading (after scan initiated)
+Screen 2 — Scanner Screen
+Full-screen camera preview
+Semi-transparent overlay with animated bounding box (blue → green when ready)
+Capture button at bottom centre (large, accessible tap target: minimum 56dp)
+Gallery icon bottom-left, flash toggle top-right
+States: Detecting, Ready, Processing, Permission Denied, Error (see Section 5.1)
+Screen 3 — Result Screen
+Detected equation displayed in an editable field at the top (tap to edit)
+'Is this correct?' prompt below the detected equation field
+Step-by-step cards below — one card per step (collapsible or in Learning Mode: gated)
+Final Answer card at bottom — hidden by default in Learning Mode
+'Try Another' (back to scanner) and 'Save to History' actions at bottom
+States: Loading (while /solve processes), Success, Edit Mode, OCR Error, Solve Error, Unsupported Type
+Screen 4 — History Screen
+Flat list of previously solved problems, sorted by most recent
+Each card shows: equation thumbnail, equation text, solve date, equation type badge
+Tap to re-open Result Screen for that problem
+Swipe-to-delete with confirmation dialog
+Empty state: 'No problems solved yet — start scanning!' with CTA to Home
+Search bar at top to filter by equation text
+Screen 5 — Onboarding (First Launch Only)
+3-screen walkthrough: 1) How to scan, 2) What Learning Mode does, 3) Camera permission request
+Skip option available from screen 1
+Shown only once; stored in MMKV as onboarding_complete: true
+5.6 Learning Mode
+Behaviour
+Learning Mode is the core pedagogical feature. It gates the solution so students must engage with each step before proceeding.
+User enters Learning Mode from the Result Screen (toggle at top)
+Final answer card is hidden and replaced with a 'Reveal Answer' button (locked)
+Steps are displayed one-by-one — only the first step is visible initially
+User taps 'Next Step' to reveal each subsequent step
+After all steps are revealed, the 'Reveal Answer' button unlocks and glows
+Tapping 'Reveal Answer' shows the final answer and marks the session as 'Learning Mode Completed' in History
+Skipping Behaviour
+User can tap 'Skip Learning Mode' at any point — shows confirmation dialog: 'Skip to answer? You can always come back to the steps.'
+History records whether learning mode was completed or skipped
+6. Data Model & Local Storage
+6.1 History Record Schema
+Each solved problem is stored locally using MMKV. Records are keyed by UUID.
+Field
+Type
+Description
+id
+string (UUID)
+Unique identifier for the record
+equation_raw
+string
+OCR-detected equation text (before user edits)
+equation_final
+string
+Equation text actually sent to /solve (post user edit, if any)
+solve_type
+string (enum)
+linear | quadratic | simultaneous | arithmetic | ratio | unsupported
+steps
+string[]
+Ordered array of step strings from the backend
+answer
+string
+Final answer string
+image_thumbnail
+string (base64)
+Small compressed thumbnail of the original scan (for history list display)
+created_at
+string (ISO 8601)
+Timestamp of when the problem was solved
+learning_mode_done
+boolean
+True if user completed all steps in Learning Mode
+learning_mode_skipped
+boolean
+True if user skipped Learning Mode
+6.2 App Settings Schema
+Stored in MMKV under the key app_settings (JSON string):
+onboarding_complete: boolean — whether first-launch onboarding has been shown
+learning_mode_default: boolean — whether Learning Mode is on by default (user preference)
+history_limit: integer — max history records to retain (default: 100; oldest purged on overflow)
+7. Non-Functional Requirements
+Category
+Requirement
+Measurement Criteria
+Performance
+End-to-end response < 2 seconds
+WiFi, standard Android device, linear equation — measured from capture tap to result render
+Performance
+Camera preview: 24fps minimum
+No frame drop on Snapdragon 680 or equivalent mid-range device
+OCR Accuracy
+Printed text accuracy ≥ 90%
+Tested against 200-image test set of printed equations in good lighting
+Reliability
+Backend uptime ≥ 99% during active usage hours
+Monitor via GET /health; alert if 3 consecutive failures
+Offline
+OCR works offline; solving requires internet
+ML Kit on-device path has no network dependency
+Accessibility
+WCAG AA contrast ratios on all text
+Verified with Android Accessibility Scanner
+Accessibility
+Minimum tap target: 48dp × 48dp
+All interactive elements; per Material Design guidelines
+App Size
+Initial APK ≤ 30MB
+Measured as release APK; ML Kit model downloaded on first use
+Compatibility
+Android 5.0 (API 21) and above
+Tested on API 21, 26, 30, 33, 34
+Privacy
+Images not stored on backend servers
+Backend processes image in-memory only; no disk write or database storage
+Error Tolerance
+Backend must return structured error within 5 seconds
+asyncio timeout on SymPy solve; returns 422 unsolvable if exceeded
+8. MVP Scope
+8.1 In Scope
+Printed text OCR using ML Kit (on-device primary path)
+Tesseract server-side fallback for low-confidence results
+OpenCV preprocessing pipeline (grayscale, denoise, deskew, threshold)
+Expression types: linear, quadratic, simultaneous (2 var), arithmetic, ratio, percentage
+Step-by-step solution generation for all supported types
+Camera capture screen with bounding box preview
+Gallery upload option
+Editable detected-equation field on Result Screen
+Learning Mode (step-gating + answer reveal)
+History Screen (local MMKV storage)
+First-launch onboarding (3-screen walkthrough)
+All error states and loading states for every screen
+8.2 Explicitly Out of Scope for MVP
+Do NOT Build in MVP
+  •  Handwriting recognition (requires separate ML model — deferred to v2)
+  •  Calculus (derivatives, integrals) — SymPy supports it but step generation is undefined
+  •  AI tutor / chat interface — scope creep risk
+  •  User accounts, authentication, or cloud sync
+  •  iOS build — defer until Android is stable
+  •  Graph plotting or equation visualisation
+  •  Multi-language UI (English only for MVP)
+  •  In-app feedback or rating prompts
+9. Risk Register
+Risk
+Likelihood
+Impact
+Mitigation
+OCR errors on complex/multi-line equations
+High
+High
+Editable equation field on Result Screen; confidence-based fallback to Tesseract
+SymPy step generation slow (> 2 sec) on complex expressions
+Medium
+High
+Pre-import SymPy at startup; 5s async timeout; limit MVP to fast solve types
+Backend cold start on free hosting (Render/Railway)
+High
+Medium
+Use paid tier OR keep alive with 30-second ping; display 'warming up' message on first load
+Camera permission UX on Android 13+
+Medium
+Medium
+Handle granular media permissions; test on API 33; provide Settings redirect on denial
+Over-engineering in early phases
+Medium
+High
+Strictly enforce MVP scope list; use weekly scope check — no feature added without PRD update
+Vertical fraction OCR failure
+High
+Medium
+Bounding box layout heuristic for fraction detection; document as known limitation if deferred
+User only checks final answer (product failure)
+Medium
+High
+Learning Mode on by default; measure % sessions with full step engagement; iterate UX if < 60%
+ML Kit licensing or API changes
+Low
+High
+Tesseract fallback already in architecture; parser is engine-agnostic
+10. Success Metrics & Analytics
+10.1 Core KPIs
+Metric
+Target
+Measurement Method
+Daily Active Users (DAU)
+Growth MoM
+Firebase Analytics
+Average problems solved per session
+>= 2
+session_problem_count event
+% sessions with full Learning Mode completion
+>= 60%
+learning_mode_completed event
+OCR correction rate (user edits equation)
+<= 15%
+equation_edited event vs total scans
+End-to-end response time (p95)
+< 2s
+Client-side timing: capture tap → result render
+Scan failure rate (error or unsolvable)
+<= 10%
+solve_error + parse_failed events / total attempts
+10.2 Failure Signals
+% sessions with learning_mode_skipped > 50% — indicates UX friction or low trust in the pedagogical model
+solve_error rate > 20% — indicates OCR or parser quality problems that need immediate investigation
+Session abandonment on Result Screen > 30% — indicates performance or UX problems in result presentation
+11. Development Roadmap
+Phase
+Timeline
+Deliverables
+Dependency
+Phase 1
+Weeks 1–2
+• React Native CLI project setup
+• Android Studio + emulator config
+• Camera integration (Vision Camera)
+• Home + Scanner screen UI (all states)
+• Navigation stack setup
+None
+Phase 2
+Weeks 3–4
+• ML Kit OCR integration
+• FastAPI backend scaffold
+• OpenCV preprocessing pipeline
+• Tesseract fallback
+• Parser module (all MVP equation types)
+Phase 1 complete
+Phase 3
+Weeks 5–6
+• SymPy solver + step generator
+• /solve API endpoint (all error codes)
+• Result Screen (all states)
+• Editable equation field
+Phase 2 complete
+Phase 4
+Weeks 7–8
+• Learning Mode (step gating + reveal)
+• History Screen + MMKV storage
+• Onboarding flow
+• Analytics events integration
+Phase 3 complete
+Phase 5
+Weeks 9–10
+• End-to-end QA testing
+• Performance optimisation (p95 < 2s)
+• OCR accuracy benchmarking (200-image set)
+• Release APK build + internal distribution
+Phase 4 complete
+12. Project Structure
+12.1 Frontend (React Native)
+/PhotoMathApp├── /src│   ├── /screens│   │   ├── HomeScreen.tsx│   │   ├── ScannerScreen.tsx│   │   ├── ResultScreen.tsx│   │   ├── HistoryScreen.tsx│   │   └── OnboardingScreen.tsx│   ├── /components│   │   ├── BoundingBoxOverlay.tsx│   │   ├── StepCard.tsx│   │   ├── EquationEditField.tsx│   │   ├── LearningModeToggle.tsx│   │   └── HistoryCard.tsx│   ├── /services│   │   ├── api.ts           (REST client for /solve)│   │   ├── ocr.ts           (ML Kit wrapper)│   │   └── storage.ts       (MMKV history read/write)│   ├── /store│   │   └── useAppStore.ts   (Zustand global state)│   ├── /utils│   │   ├── imageUtils.ts    (crop, compress, base64)│   │   └── constants.ts│   └── App.tsx├── android/└── package.json
+12.2 Backend (FastAPI)
+/backend├── main.py              (FastAPI app, CORS, route registration)├── routes/│   └── solve.py         (POST /solve handler)├── services/│   ├── ocr.py           (Tesseract fallback OCR + OpenCV preprocessing)│   ├── parser.py        (OCR text → SymPy expression)│   ├── solver.py        (SymPy solve + step generation dispatch)│   └── step_generator.py (step sequences per equation type)├── models/│   ├── request.py       (Pydantic request schema)│   └── response.py      (Pydantic response schema)├── tests/│   ├── test_parser.py│   ├── test_solver.py│   └── test_ocr.py├── .env                 (CORS_ORIGINS, LOG_LEVEL, etc.)└── requirements.txt
+13. Appendix — Open Questions
+The following decisions are deferred and must be resolved before or during Phase 2:
+Open Question
+Decision Needed By
+Which hosting provider for the FastAPI backend? (Render, Railway, AWS EC2 free tier, Oracle Cloud free tier)
+Phase 2 start — affects cold start mitigation strategy
+Is offline solving (SymPy on-device via Chaquopy or similar) viable for a future version?
+Post-MVP roadmap planning
+Should History be limited to device-local storage, or is cloud sync planned for v2?
+Phase 4 start — affects data model extensibility
+What is the image size limit enforced by the backend? (Currently 5MB — may need tuning)
+Phase 2 testing
+iOS build timeline: when does Android reach a state of stability to begin iOS port?
+After Phase 5 sign-off

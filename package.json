@@ -1,0 +1,15 @@
+{
+  "name": "mathlens",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "android": "npm --prefix PhotoMathApp run android",
+    "start": "npm --prefix PhotoMathApp run start",
+    "lint": "npm --prefix PhotoMathApp run lint",
+    "test": "npm --prefix PhotoMathApp run test"
+  },
+  "dependencies": {
+    "react-native-nitro-image": "^0.13.1",
+    "react-native-nitro-modules": "^0.35.4"
+  }
+}
